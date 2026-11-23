@@ -3,12 +3,18 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
-import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search, EllipsisVertical, ArrowUp, ArrowDown, FolderInput, X } from "lucide-react";
 import { toast } from "sonner";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useServerFn } from "@tanstack/react-start";
 import { createBunnyVideoForUpload, getBunnyPublicConfig, deleteBunnyVideo, getBunnyVideoStatus } from "@/lib/bunny.functions";
 
-interface Curso { id: string; nombre: string; descripcion: string | null; image_url: string | null; color_cover: string | null; grupo_id?: string | null }
+interface Curso { id: string; nombre: string; descripcion: string | null; image_url: string | null; color_cover: string | null; grupo_id?: string | null; tipo?: string }
 interface Modulo { id: string; curso_id: string; nombre: string; descripcion: string | null; orden: number }
 interface Recurso { tipo: "link" | "archivo"; nombre: string; url: string }
 interface Leccion { id: string; modulo_id: string; nombre: string; descripcion: string | null; bunny_video_id: string | null; orden: number; duracion_min: number | null; recursos_adjuntos: Recurso[] | null }
@@ -47,6 +53,10 @@ export function CursoDetalle({
   const [videoStatus, setVideoStatus] = useState<{ ready: boolean; failed: boolean; encodeProgress: number; status: number } | null>(null);
   const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [busqueda, setBusqueda] = useState("");
+  const [moviendo, setMoviendo] = useState<Modulo | null>(null);
+  const [destinos, setDestinos] = useState<{ id: string; nombre: string }[]>([]);
+  const [destinoId, setDestinoId] = useState("");
+  const [guardandoMov, setGuardandoMov] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingModId = useRef<string | null>(null);
@@ -205,6 +215,80 @@ export function CursoDetalle({
     if (error) return toast.error(error.message);
     setModulos((m) => m.filter((x) => x.id !== id));
     setLecciones((l) => l.filter((x) => x.modulo_id !== id));
+  };
+
+  const renombrarModulo = async (m: Modulo) => {
+    const nombre = prompt("Nuevo nombre del módulo", m.nombre)?.trim();
+    if (!nombre || nombre === m.nombre) return;
+    const { error } = await supabase.from("modulos_curso").update({ nombre }).eq("id", m.id);
+    if (error) return toast.error(error.message);
+    setModulos((arr) => arr.map((x) => (x.id === m.id ? { ...x, nombre } : x)));
+    toast.success("Módulo renombrado");
+  };
+
+  const moverOrdenModulo = async (m: Modulo, dir: -1 | 1) => {
+    const idx = modulos.findIndex((x) => x.id === m.id);
+    const dest = idx + dir;
+    if (idx < 0 || dest < 0 || dest >= modulos.length) return;
+    const antes = modulos;
+    const nuevos = [...modulos];
+    [nuevos[idx], nuevos[dest]] = [nuevos[dest], nuevos[idx]];
+    const conOrden = nuevos.map((x, i) => ({ ...x, orden: i }));
+    const cambiados = conOrden.filter((x) => antes.find((o) => o.id === x.id)?.orden !== x.orden);
+    setModulos(conOrden);
+    const res = await Promise.all(
+      cambiados.map((x) =>
+        supabase.from("modulos_curso").update({ orden: x.orden }).eq("id", x.id),
+      ),
+    );
+    const err = res.find((r) => r.error)?.error;
+    if (err) {
+      toast.error(err.message);
+      setModulos(antes);
+    }
+  };
+
+  const abrirMover = async (m: Modulo) => {
+    setMoviendo(m);
+    setDestinoId("");
+    setDestinos([]);
+    const { data, error } = await supabase
+      .from("cursos")
+      .select("id,nombre")
+      .eq("tipo", curso?.tipo ?? "curso")
+      .neq("id", cursoId)
+      .order("orden");
+    if (error) return toast.error(error.message);
+    setDestinos((data as { id: string; nombre: string }[]) ?? []);
+  };
+
+  const confirmarMover = async () => {
+    if (!moviendo || !destinoId) return;
+    setGuardandoMov(true);
+    const { count, error: countErr } = await supabase
+      .from("modulos_curso")
+      .select("id", { count: "exact", head: true })
+      .eq("curso_id", destinoId);
+    if (countErr) {
+      setGuardandoMov(false);
+      return toast.error(countErr.message);
+    }
+    const { error } = await supabase
+      .from("modulos_curso")
+      .update({ curso_id: destinoId, orden: count ?? 0 })
+      .eq("id", moviendo.id);
+    setGuardandoMov(false);
+    if (error) return toast.error(error.message);
+    const destino = destinos.find((d) => d.id === destinoId)?.nombre ?? "otro curso";
+    const idsMovidas = new Set(
+      lecciones.filter((l) => l.modulo_id === moviendo.id).map((l) => l.id),
+    );
+    setModulos((arr) => arr.filter((x) => x.id !== moviendo.id));
+    setLecciones((arr) => arr.filter((l) => l.modulo_id !== moviendo.id));
+    setCompletadas((s) => new Set([...s].filter((id) => !idsMovidas.has(id))));
+    if (active?.modulo_id === moviendo.id) setActive(null);
+    setMoviendo(null);
+    toast.success(`Módulo movido a «${destino}»`);
   };
 
   const subirLeccion = (modId: string) => {
@@ -614,6 +698,42 @@ export function CursoDetalle({
                       >
                         <Youtube className="w-3.5 h-3.5"/>
                       </button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          title="Más opciones del módulo"
+                          className="p-1.5 rounded border hover:bg-muted outline-none"
+                        >
+                          <EllipsisVertical className="w-3.5 h-3.5" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-52">
+                          <DropdownMenuItem
+                            onClick={() => renombrarModulo(m)}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" /> Renombrar
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={idx === 0}
+                            onClick={() => moverOrdenModulo(m, -1)}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" /> Subir
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            disabled={idx === modulos.length - 1}
+                            onClick={() => moverOrdenModulo(m, 1)}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" /> Bajar
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onClick={() => abrirMover(m)}
+                            className="flex items-center gap-2 cursor-pointer"
+                          >
+                            <FolderInput className="w-3.5 h-3.5" /> Mover a otro curso
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                       <button onClick={() => borrarModulo(m.id)} className="p-1.5 rounded opacity-50 hover:opacity-100">
                         <Trash2 className="w-3.5 h-3.5"/>
                       </button>
@@ -680,6 +800,75 @@ export function CursoDetalle({
           })}
         </aside>
       </div>
+
+      {moviendo && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm grid place-items-center p-4"
+          onClick={() => !guardandoMov && setMoviendo(null)}
+        >
+          <div
+            className="bg-card border rounded-2xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 border-b">
+              <h3 className="font-semibold">Mover módulo a otro curso</h3>
+              <button
+                onClick={() => setMoviendo(null)}
+                disabled={guardandoMov}
+                className="opacity-60 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-sm">
+                <span className="font-semibold">{moviendo.nombre}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {lecciones.filter((l) => l.modulo_id === moviendo.id).length} clases
+                </span>
+              </p>
+              <div>
+                <label className="text-xs font-medium">Curso de destino</label>
+                <select
+                  value={destinoId}
+                  onChange={(e) => setDestinoId(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border bg-background text-sm"
+                >
+                  <option value="">Elige un curso…</option>
+                  {destinos.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+                Se mueven también todas sus clases, videos y recursos, y se conserva el progreso de
+                los alumnos. El módulo quedará al final del curso de destino y solo lo verán quienes
+                tengan acceso a ese curso.
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t flex justify-end gap-2">
+              <button
+                onClick={() => setMoviendo(null)}
+                disabled={guardandoMov}
+                className="px-3 py-2 rounded-lg border text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={confirmarMover}
+                disabled={!destinoId || guardandoMov}
+                className="px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center gap-1 disabled:opacity-50"
+              >
+                {guardandoMov && <Loader2 className="w-3 h-3 animate-spin" />}
+                Mover
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
