@@ -1,0 +1,1 @@
+ALTER TABLE public.cursos ADD COLUMN IF NOT EXISTS portada_posicion text;
