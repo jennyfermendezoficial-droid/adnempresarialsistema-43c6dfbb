@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
-import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search, EllipsisVertical, GripVertical, FolderInput, X } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search, EllipsisVertical, GripVertical, FolderInput, X, ExternalLink } from "lucide-react";
 import { toast } from "sonner";
 import {
   DropdownMenu,
@@ -707,9 +707,23 @@ export function CursoDetalle({
           <div className="flex items-center justify-between">
             <h3 className="font-semibold">Contenido del curso</h3>
             {isStaff && (
-              <button onClick={crearModulo} className="text-xs px-2 py-1 rounded border flex items-center gap-1">
-                <Plus className="w-3 h-3"/>Módulo
-              </button>
+              <div className="flex items-center gap-1.5">
+                {curso?.tipo === "aula" && (
+                  <a
+                    href="https://www.loom.com/looms/videos"
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Abre los videos de la cuenta de Loom para copiar el enlace"
+                    className="text-xs px-2 py-1 rounded border flex items-center gap-1"
+                  >
+                    <ExternalLink className="w-3 h-3" />
+                    Abrir Loom
+                  </a>
+                )}
+                <button onClick={crearModulo} className="text-xs px-2 py-1 rounded border flex items-center gap-1">
+                  <Plus className="w-3 h-3"/>Módulo
+                </button>
+              </div>
             )}
           </div>
 

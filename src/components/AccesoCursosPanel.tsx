@@ -9,7 +9,7 @@ interface Profile { id: string; nombre_completo: string; email: string; avatar_u
 interface Curso { id: string; nombre: string; color_cover: string | null }
 interface Perm { id: string; usuario_id: string; curso_id: string }
 
-interface Props { tipo: "curso" | "clase_en_vivo"; titulo: string; plural: string }
+interface Props { tipo: "curso" | "clase_en_vivo" | "aula"; titulo: string; plural: string }
 
 export function AccesoCursosPanel({ tipo, titulo, plural }: Props) {
   const { session, role } = useAuth();

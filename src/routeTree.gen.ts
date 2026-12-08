@@ -38,10 +38,12 @@ import { Route as AuthenticatedAccesoCursosRouteImport } from './routes/_authent
 import { Route as AuthenticatedAccesoClasesEnVivoRouteImport } from './routes/_authenticated/acceso-clases-en-vivo'
 import { Route as AuthenticatedCursosIndexRouteImport } from './routes/_authenticated/cursos.index'
 import { Route as AuthenticatedComunidadIndexRouteImport } from './routes/_authenticated/comunidad.index'
+import { Route as AuthenticatedAulaIndexRouteImport } from './routes/_authenticated/aula.index'
 import { Route as ApiPublicZoomWebhookRouteImport } from './routes/api/public/zoom-webhook'
 import { Route as AuthenticatedMiembroUserIdRouteImport } from './routes/_authenticated/miembro.$userId'
 import { Route as AuthenticatedCursosCursoIdRouteImport } from './routes/_authenticated/cursos.$cursoId'
 import { Route as AuthenticatedComunidadPostIdRouteImport } from './routes/_authenticated/comunidad.$postId'
+import { Route as AuthenticatedAulaCursoIdRouteImport } from './routes/_authenticated/aula.$cursoId'
 
 const ResetPasswordRoute = ResetPasswordRouteImport.update({
   id: '/reset-password',
@@ -198,6 +200,11 @@ const AuthenticatedComunidadIndexRoute =
     path: '/comunidad/',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
+const AuthenticatedAulaIndexRoute = AuthenticatedAulaIndexRouteImport.update({
+  id: '/aula/',
+  path: '/aula/',
+  getParentRoute: () => AuthenticatedRoute,
+} as any)
 const ApiPublicZoomWebhookRoute = ApiPublicZoomWebhookRouteImport.update({
   id: '/api/public/zoom-webhook',
   path: '/api/public/zoom-webhook',
@@ -219,6 +226,12 @@ const AuthenticatedComunidadPostIdRoute =
   AuthenticatedComunidadPostIdRouteImport.update({
     id: '/comunidad/$postId',
     path: '/comunidad/$postId',
+    getParentRoute: () => AuthenticatedRoute,
+  } as any)
+const AuthenticatedAulaCursoIdRoute =
+  AuthenticatedAulaCursoIdRouteImport.update({
+    id: '/aula/$cursoId',
+    path: '/aula/$cursoId',
     getParentRoute: () => AuthenticatedRoute,
   } as any)
 
@@ -249,10 +262,12 @@ export interface FileRoutesByFullPath {
   '/perfil': typeof AuthenticatedPerfilRoute
   '/permisos': typeof AuthenticatedPermisosRoute
   '/tareas': typeof AuthenticatedTareasRoute
+  '/aula/$cursoId': typeof AuthenticatedAulaCursoIdRoute
   '/comunidad/$postId': typeof AuthenticatedComunidadPostIdRoute
   '/cursos/$cursoId': typeof AuthenticatedCursosCursoIdRoute
   '/miembro/$userId': typeof AuthenticatedMiembroUserIdRoute
   '/api/public/zoom-webhook': typeof ApiPublicZoomWebhookRoute
+  '/aula/': typeof AuthenticatedAulaIndexRoute
   '/comunidad/': typeof AuthenticatedComunidadIndexRoute
   '/cursos/': typeof AuthenticatedCursosIndexRoute
 }
@@ -283,10 +298,12 @@ export interface FileRoutesByTo {
   '/perfil': typeof AuthenticatedPerfilRoute
   '/permisos': typeof AuthenticatedPermisosRoute
   '/tareas': typeof AuthenticatedTareasRoute
+  '/aula/$cursoId': typeof AuthenticatedAulaCursoIdRoute
   '/comunidad/$postId': typeof AuthenticatedComunidadPostIdRoute
   '/cursos/$cursoId': typeof AuthenticatedCursosCursoIdRoute
   '/miembro/$userId': typeof AuthenticatedMiembroUserIdRoute
   '/api/public/zoom-webhook': typeof ApiPublicZoomWebhookRoute
+  '/aula': typeof AuthenticatedAulaIndexRoute
   '/comunidad': typeof AuthenticatedComunidadIndexRoute
   '/cursos': typeof AuthenticatedCursosIndexRoute
 }
@@ -319,10 +336,12 @@ export interface FileRoutesById {
   '/_authenticated/perfil': typeof AuthenticatedPerfilRoute
   '/_authenticated/permisos': typeof AuthenticatedPermisosRoute
   '/_authenticated/tareas': typeof AuthenticatedTareasRoute
+  '/_authenticated/aula/$cursoId': typeof AuthenticatedAulaCursoIdRoute
   '/_authenticated/comunidad/$postId': typeof AuthenticatedComunidadPostIdRoute
   '/_authenticated/cursos/$cursoId': typeof AuthenticatedCursosCursoIdRoute
   '/_authenticated/miembro/$userId': typeof AuthenticatedMiembroUserIdRoute
   '/api/public/zoom-webhook': typeof ApiPublicZoomWebhookRoute
+  '/_authenticated/aula/': typeof AuthenticatedAulaIndexRoute
   '/_authenticated/comunidad/': typeof AuthenticatedComunidadIndexRoute
   '/_authenticated/cursos/': typeof AuthenticatedCursosIndexRoute
 }
@@ -355,10 +374,12 @@ export interface FileRouteTypes {
     | '/perfil'
     | '/permisos'
     | '/tareas'
+    | '/aula/$cursoId'
     | '/comunidad/$postId'
     | '/cursos/$cursoId'
     | '/miembro/$userId'
     | '/api/public/zoom-webhook'
+    | '/aula/'
     | '/comunidad/'
     | '/cursos/'
   fileRoutesByTo: FileRoutesByTo
@@ -389,10 +410,12 @@ export interface FileRouteTypes {
     | '/perfil'
     | '/permisos'
     | '/tareas'
+    | '/aula/$cursoId'
     | '/comunidad/$postId'
     | '/cursos/$cursoId'
     | '/miembro/$userId'
     | '/api/public/zoom-webhook'
+    | '/aula'
     | '/comunidad'
     | '/cursos'
   id:
@@ -424,10 +447,12 @@ export interface FileRouteTypes {
     | '/_authenticated/perfil'
     | '/_authenticated/permisos'
     | '/_authenticated/tareas'
+    | '/_authenticated/aula/$cursoId'
     | '/_authenticated/comunidad/$postId'
     | '/_authenticated/cursos/$cursoId'
     | '/_authenticated/miembro/$userId'
     | '/api/public/zoom-webhook'
+    | '/_authenticated/aula/'
     | '/_authenticated/comunidad/'
     | '/_authenticated/cursos/'
   fileRoutesById: FileRoutesById
@@ -646,6 +671,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedComunidadIndexRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/aula/': {
+      id: '/_authenticated/aula/'
+      path: '/aula'
+      fullPath: '/aula/'
+      preLoaderRoute: typeof AuthenticatedAulaIndexRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
     '/api/public/zoom-webhook': {
       id: '/api/public/zoom-webhook'
       path: '/api/public/zoom-webhook'
@@ -674,6 +706,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedComunidadPostIdRouteImport
       parentRoute: typeof AuthenticatedRoute
     }
+    '/_authenticated/aula/$cursoId': {
+      id: '/_authenticated/aula/$cursoId'
+      path: '/aula/$cursoId'
+      fullPath: '/aula/$cursoId'
+      preLoaderRoute: typeof AuthenticatedAulaCursoIdRouteImport
+      parentRoute: typeof AuthenticatedRoute
+    }
   }
 }
 
@@ -700,9 +739,11 @@ interface AuthenticatedRouteChildren {
   AuthenticatedPerfilRoute: typeof AuthenticatedPerfilRoute
   AuthenticatedPermisosRoute: typeof AuthenticatedPermisosRoute
   AuthenticatedTareasRoute: typeof AuthenticatedTareasRoute
+  AuthenticatedAulaCursoIdRoute: typeof AuthenticatedAulaCursoIdRoute
   AuthenticatedComunidadPostIdRoute: typeof AuthenticatedComunidadPostIdRoute
   AuthenticatedCursosCursoIdRoute: typeof AuthenticatedCursosCursoIdRoute
   AuthenticatedMiembroUserIdRoute: typeof AuthenticatedMiembroUserIdRoute
+  AuthenticatedAulaIndexRoute: typeof AuthenticatedAulaIndexRoute
   AuthenticatedComunidadIndexRoute: typeof AuthenticatedComunidadIndexRoute
   AuthenticatedCursosIndexRoute: typeof AuthenticatedCursosIndexRoute
 }
@@ -730,9 +771,11 @@ const AuthenticatedRouteChildren: AuthenticatedRouteChildren = {
   AuthenticatedPerfilRoute: AuthenticatedPerfilRoute,
   AuthenticatedPermisosRoute: AuthenticatedPermisosRoute,
   AuthenticatedTareasRoute: AuthenticatedTareasRoute,
+  AuthenticatedAulaCursoIdRoute: AuthenticatedAulaCursoIdRoute,
   AuthenticatedComunidadPostIdRoute: AuthenticatedComunidadPostIdRoute,
   AuthenticatedCursosCursoIdRoute: AuthenticatedCursosCursoIdRoute,
   AuthenticatedMiembroUserIdRoute: AuthenticatedMiembroUserIdRoute,
+  AuthenticatedAulaIndexRoute: AuthenticatedAulaIndexRoute,
   AuthenticatedComunidadIndexRoute: AuthenticatedComunidadIndexRoute,
   AuthenticatedCursosIndexRoute: AuthenticatedCursosIndexRoute,
 }

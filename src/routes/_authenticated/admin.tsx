@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
-import { ShieldCheck, BookOpen, Radio } from "lucide-react";
+import { ShieldCheck, BookOpen, Radio, GraduationCap } from "lucide-react";
 import { useAuth } from "@/lib/auth-context";
 import { PermisosPanel } from "@/components/PermisosPanel";
 import { AccesoCursosPanel } from "@/components/AccesoCursosPanel";
@@ -19,11 +19,12 @@ export const Route = createFileRoute("/_authenticated/admin")({
   }),
 });
 
-type Tab = "permisos" | "cursos" | "clases";
+type Tab = "permisos" | "cursos" | "clases" | "aula";
 const TABS: { id: Tab; label: string; icon: typeof ShieldCheck }[] = [
   { id: "permisos", label: "Permisos", icon: ShieldCheck },
   { id: "cursos", label: "Acceso a cursos", icon: BookOpen },
   { id: "clases", label: "Acceso a clases en vivo", icon: Radio },
+  { id: "aula", label: "Acceso al aula", icon: GraduationCap },
 ];
 
 function Page() {
@@ -49,6 +50,9 @@ function Page() {
       {tab === "permisos" && <PermisosPanel />}
       {tab === "cursos" && <AccesoCursosPanel tipo="curso" titulo="Acceso a cursos" plural="los cursos" />}
       {tab === "clases" && <AccesoCursosPanel tipo="clase_en_vivo" titulo="Acceso a clases en vivo" plural="las clases en vivo" />}
+      {tab === "aula" && (
+        <AccesoCursosPanel tipo="aula" titulo="Acceso al aula" plural="las aulas" />
+      )}
     </div>
   );
 }
