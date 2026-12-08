@@ -17,7 +17,7 @@ interface Grupo {
 }
 
 interface Props {
-  tipo: "curso" | "clase_en_vivo";
+  tipo: "curso" | "clase_en_vivo" | "aula";
   titulo: string;
   subtitulo: string;
   etiqueta: string;
@@ -26,6 +26,12 @@ interface Props {
 }
 
 const SIN_GRUPO = "otros";
+
+const TEXTOS: Record<string, { nuevo: string; nombre: string }> = {
+  curso: { nuevo: "Nuevo curso", nombre: "Nombre del curso" },
+  aula: { nuevo: "Nueva aula", nombre: "Nombre del aula" },
+};
+const TEXTOS_CLASE_EN_VIVO = { nuevo: "Nueva clase en vivo", nombre: "Nombre de la clase en vivo" };
 
 export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, onGrupo }: Props) {
   const { session, role } = useAuth();
@@ -203,7 +209,7 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
   }, [uid, tipo]);
 
   const crearCurso = async () => {
-    const nombre = prompt(`Nombre de${etiqueta === "curso" ? "l curso" : " la clase en vivo"}`);
+    const nombre = prompt((TEXTOS[etiqueta] ?? TEXTOS_CLASE_EN_VIVO).nombre);
     if (!nombre) return;
     const enGrupo = grupoActual && grupoActual.id !== SIN_GRUPO ? { grupo_id: grupoActual.id } : {};
     const { data, error } = await supabase.from("cursos").insert({ nombre, orden: cursos.length, tipo, ...enGrupo }).select().single();
@@ -295,7 +301,7 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
             Nuevo curso
           </button>
         )}
-        {isStaff && (!agrupar || grupoActual) && <button onClick={crearCurso} className="px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center gap-1"><Plus className="w-4 h-4"/>Nuev{etiqueta === "curso" ? "o curso" : "a clase en vivo"}</button>}
+        {isStaff && (!agrupar || grupoActual) && <button onClick={crearCurso} className="px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center gap-1"><Plus className="w-4 h-4"/>{(TEXTOS[etiqueta] ?? TEXTOS_CLASE_EN_VIVO).nuevo}</button>}
       </div>
 
       {agrupar && !grupoActual && (
@@ -425,7 +431,7 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
                 {c.descripcion && <p className="text-xs text-muted-foreground mt-1 line-clamp-2">{c.descripcion}</p>}
                 {acceso ? (
                   <Link
-                    to="/cursos/$cursoId"
+                    to={tipo === "aula" ? "/aula/$cursoId" : "/cursos/$cursoId"}
                     params={{ cursoId: c.id }}
                     className="mt-3 w-full px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center justify-center gap-1"
                   >
@@ -511,7 +517,7 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
             <div className="px-5 py-3 border-t flex justify-end gap-2">
               <button onClick={() => setEditing(null)} className="px-3 py-2 rounded-lg border text-sm">Cancelar</button>
               <button
-                onClick={() => { const id = editing.id; setEditing(null); navigate({ to: "/cursos/$cursoId", params: { cursoId: id } }); }}
+                onClick={() => { const id = editing.id; setEditing(null); navigate({ to: tipo === "aula" ? "/aula/$cursoId" : "/cursos/$cursoId", params: { cursoId: id } }); }}
                 className="px-3 py-2 rounded-lg border text-sm flex items-center gap-1"
               >
                 <ArrowRight className="w-3 h-3"/> Entrar al curso
