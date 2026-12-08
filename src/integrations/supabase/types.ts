@@ -818,6 +818,7 @@ export type Database = {
           image_url: string | null
           nombre: string
           orden: number
+          portada_posicion: string | null
           tipo: string
         }
         ComputedFields: never
@@ -830,6 +831,7 @@ export type Database = {
           image_url?: string | null
           nombre: string
           orden?: number
+          portada_posicion?: string | null
           tipo?: string
         }
         Update: {
@@ -841,6 +843,7 @@ export type Database = {
           image_url?: string | null
           nombre?: string
           orden?: number
+          portada_posicion?: string | null
           tipo?: string
         }
         Relationships: [
