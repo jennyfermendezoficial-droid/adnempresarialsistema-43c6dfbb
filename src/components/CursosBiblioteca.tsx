@@ -87,7 +87,7 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
     g.id === SIN_GRUPO ? sinGrupo : cursos.filter((c) => c.grupo_id === g.id);
 
   const crearGrupo = async () => {
-    const nombre = prompt("Nombre del módulo (ej: Módulo 0)")?.trim();
+    const nombre = prompt("Nombre del curso (ej: Módulo 0)")?.trim();
     if (!nombre) return;
     const { data, error } = await supabase
       .from("grupos_cursos")
@@ -292,7 +292,7 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
             className="px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center gap-1 shrink-0"
           >
             <Plus className="w-4 h-4" />
-            Nuevo módulo
+            Nuevo curso
           </button>
         )}
         {isStaff && (!agrupar || grupoActual) && <button onClick={crearCurso} className="px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center gap-1"><Plus className="w-4 h-4"/>Nuev{etiqueta === "curso" ? "o curso" : "a clase en vivo"}</button>}
