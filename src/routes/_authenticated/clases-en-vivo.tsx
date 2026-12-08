@@ -12,6 +12,7 @@ interface Curso {
   color_cover: string | null;
   image_url: string | null;
   orden: number;
+  portada_posicion?: string | null;
 }
 
 export const Route = createFileRoute("/_authenticated/clases-en-vivo")({
@@ -43,7 +44,7 @@ function Page() {
       const [{ data: cs }, { data: ps }] = await Promise.all([
         supabase
           .from("cursos")
-          .select("id,nombre,descripcion,color_cover,image_url,orden")
+          .select("*")
           .eq("tipo", "clase_en_vivo")
           .order("orden"),
         uid
@@ -96,7 +97,12 @@ function Page() {
               <div key={curso.id} className="rounded-2xl border bg-card overflow-hidden group shadow-sm">
                 <div className="relative aspect-square">
                   {curso.image_url ? (
-                    <img src={curso.image_url} alt={curso.nombre} className="w-full h-full object-cover" />
+                    <img
+                      src={curso.image_url}
+                      alt={curso.nombre}
+                      className="w-full h-full object-cover"
+                      style={{ objectPosition: curso.portada_posicion ?? undefined }}
+                    />
                   ) : (
                     <div
                       className="w-full h-full"

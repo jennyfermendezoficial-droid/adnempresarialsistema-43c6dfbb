@@ -7,7 +7,7 @@ import { BookOpen, Plus, Trash2, ImagePlus, Loader2, Pencil, X, ArrowRight } fro
 import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 
-interface Curso { id: string; nombre: string; descripcion: string | null; color_cover: string | null; image_url: string | null; orden: number; grupo_id?: string | null }
+interface Curso { id: string; nombre: string; descripcion: string | null; color_cover: string | null; image_url: string | null; orden: number; grupo_id?: string | null; portada_posicion?: string | null }
 
 interface Grupo {
   id: string;
@@ -236,10 +236,14 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
     try {
       setUploadingCover(cursoId);
       const publicUrl = await subirImagen(file, "adn/cursos");
-      const { error } = await supabase.from("cursos").update({ image_url: publicUrl }).eq("id", cursoId);
+      const { error } = await supabase
+        .from("cursos")
+        .update({ image_url: publicUrl, portada_posicion: null })
+        .eq("id", cursoId);
       if (error) throw error;
-      setCursos((cs) => cs.map((c) => (c.id === cursoId ? { ...c, image_url: publicUrl } : c)));
-      setEditing((e) => (e && e.id === cursoId ? { ...e, image_url: publicUrl } : e));
+      const nueva = { image_url: publicUrl, portada_posicion: null };
+      setCursos((cs) => cs.map((c) => (c.id === cursoId ? { ...c, ...nueva } : c)));
+      setEditing((e) => (e && e.id === cursoId ? { ...e, ...nueva } : e));
       toast.success("Portada actualizada");
     } catch (err) {
       toast.error((err as Error).message);
@@ -257,12 +261,13 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
       .update({
         nombre: editing.nombre,
         descripcion: editing.descripcion,
+        portada_posicion: editing.portada_posicion ?? null,
         ...(agrupar ? { grupo_id: editing.grupo_id ?? null } : {}),
       })
       .eq("id", editing.id);
     setSavingEdit(false);
     if (error) return toast.error(error.message);
-    setCursos((cs) => cs.map((c) => (c.id === editing.id ? { ...c, nombre: editing.nombre, descripcion: editing.descripcion, grupo_id: editing.grupo_id } : c)));
+    setCursos((cs) => cs.map((c) => (c.id === editing.id ? { ...c, nombre: editing.nombre, descripcion: editing.descripcion, grupo_id: editing.grupo_id, portada_posicion: editing.portada_posicion } : c)));
     toast.success("Actualizado");
     setEditing(null);
   };
@@ -379,7 +384,12 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
             <div key={c.id} className="rounded-2xl border bg-card overflow-hidden group">
               <div className="relative aspect-square">
                 {c.image_url ? (
-                  <img src={c.image_url} alt={c.nombre} className="w-full h-full object-cover" />
+                  <img
+                    src={c.image_url}
+                    alt={c.nombre}
+                    className="w-full h-full object-cover"
+                    style={{ objectPosition: posicionCss(c.portada_posicion) }}
+                  />
                 ) : (
                   <div className="w-full h-full" style={{ background: `linear-gradient(135deg, ${c.color_cover || "#7C6BFF"}, var(--violet-2))` }} />
                 )}
@@ -456,15 +466,33 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
             </div>
             <div className="p-5 space-y-4">
               <div className="flex gap-4 items-start">
-                <div className="relative w-32 h-32 rounded-lg overflow-hidden border shrink-0 bg-muted">
+                <div className="relative w-40 h-40 rounded-lg overflow-hidden border shrink-0 bg-muted">
                   {editing.image_url ? (
-                    <img src={editing.image_url} alt="" className="w-full h-full object-cover" />
+                    <EncuadrePortada
+                      src={editing.image_url}
+                      posicion={editing.portada_posicion ?? null}
+                      onChange={(p) => setEditing((e) => (e ? { ...e, portada_posicion: p } : e))}
+                    />
                   ) : (
                     <div className="w-full h-full" style={{ background: `linear-gradient(135deg, ${editing.color_cover || "#7C6BFF"}, var(--violet-2))` }} />
                   )}
                 </div>
                 <div className="flex-1">
                   <p className="text-xs text-muted-foreground mb-2">Portada cuadrada (1:1). Recomendado: 800×800px.</p>
+                  {editing.image_url && (
+                    <p className="text-xs text-muted-foreground mb-2">
+                      Arrastra la imagen para elegir qué parte se ve.{" "}
+                      {editing.portada_posicion && (
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ ...editing, portada_posicion: null })}
+                          className="underline hover:text-foreground"
+                        >
+                          Centrar
+                        </button>
+                      )}
+                    </p>
+                  )}
                   <button
                     onClick={() => cambiarPortada(editing.id)}
                     disabled={uploadingCover === editing.id}
@@ -620,6 +648,80 @@ export function CursosBiblioteca({ tipo, titulo, subtitulo, etiqueta, grupoId, o
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// Encuadre de la portada: "x% y%" (por defecto, centrada)
+const leerPosicion = (p?: string | null): [number, number] => {
+  const m = p?.match(/^(\d{1,3})% (\d{1,3})%$/);
+  return m ? [Number(m[1]), Number(m[2])] : [50, 50];
+};
+const posicionCss = (p?: string | null) => {
+  const [x, y] = leerPosicion(p);
+  return `${x}% ${y}%`;
+};
+
+// Vista previa cuadrada donde se arrastra la imagen para encuadrarla
+function EncuadrePortada({
+  src,
+  posicion,
+  onChange,
+}: {
+  src: string;
+  posicion: string | null;
+  onChange: (p: string) => void;
+}) {
+  const [x, y] = leerPosicion(posicion);
+  const imgRef = useRef<HTMLImageElement>(null);
+  const arrastre = useRef<{ px: number; py: number; x: number; y: number; ox: number; oy: number } | null>(
+    null,
+  );
+  const limitar = (n: number) => Math.min(100, Math.max(0, n));
+
+  const empezar = (e: React.PointerEvent<HTMLDivElement>) => {
+    const img = imgRef.current;
+    if (!img || !img.naturalWidth) return;
+    const caja = e.currentTarget.getBoundingClientRect();
+    const escala = Math.max(caja.width / img.naturalWidth, caja.height / img.naturalHeight);
+    arrastre.current = {
+      px: e.clientX,
+      py: e.clientY,
+      x,
+      y,
+      ox: img.naturalWidth * escala - caja.width,
+      oy: img.naturalHeight * escala - caja.height,
+    };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const mover = (e: React.PointerEvent<HTMLDivElement>) => {
+    const a = arrastre.current;
+    if (!a) return;
+    const nx = a.ox > 1 ? limitar(a.x - ((e.clientX - a.px) / a.ox) * 100) : a.x;
+    const ny = a.oy > 1 ? limitar(a.y - ((e.clientY - a.py) / a.oy) * 100) : a.y;
+    onChange(`${Math.round(nx)}% ${Math.round(ny)}%`);
+  };
+  const soltar = () => {
+    arrastre.current = null;
+  };
+
+  return (
+    <div
+      onPointerDown={empezar}
+      onPointerMove={mover}
+      onPointerUp={soltar}
+      onPointerCancel={soltar}
+      title="Arrastra para encuadrar"
+      className="w-full h-full cursor-grab active:cursor-grabbing touch-none select-none"
+    >
+      <img
+        ref={imgRef}
+        src={src}
+        alt=""
+        draggable={false}
+        className="w-full h-full object-cover pointer-events-none"
+        style={{ objectPosition: `${x}% ${y}%` }}
+      />
     </div>
   );
 }
