@@ -3,12 +3,37 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
-import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search } from "lucide-react";
+import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search, EllipsisVertical, GripVertical, FolderInput, X } from "lucide-react";
 import { toast } from "sonner";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  DndContext,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { useServerFn } from "@tanstack/react-start";
 import { createBunnyVideoForUpload, getBunnyPublicConfig, deleteBunnyVideo, getBunnyVideoStatus } from "@/lib/bunny.functions";
 
-interface Curso { id: string; nombre: string; descripcion: string | null; image_url: string | null; color_cover: string | null; grupo_id?: string | null }
+interface Curso { id: string; nombre: string; descripcion: string | null; image_url: string | null; color_cover: string | null; grupo_id?: string | null; tipo?: string }
 interface Modulo { id: string; curso_id: string; nombre: string; descripcion: string | null; orden: number }
 interface Recurso { tipo: "link" | "archivo"; nombre: string; url: string }
 interface Leccion { id: string; modulo_id: string; nombre: string; descripcion: string | null; bunny_video_id: string | null; orden: number; duracion_min: number | null; recursos_adjuntos: Recurso[] | null }
@@ -50,6 +75,10 @@ export function CursoDetalle({
   const [videoStatus, setVideoStatus] = useState<{ ready: boolean; failed: boolean; encodeProgress: number; status: number } | null>(null);
   const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [busqueda, setBusqueda] = useState("");
+  const [moviendo, setMoviendo] = useState<Modulo | null>(null);
+  const [destinos, setDestinos] = useState<{ id: string; nombre: string }[]>([]);
+  const [destinoId, setDestinoId] = useState("");
+  const [guardandoMov, setGuardandoMov] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingModId = useRef<string | null>(null);
@@ -208,6 +237,125 @@ export function CursoDetalle({
     if (error) return toast.error(error.message);
     setModulos((m) => m.filter((x) => x.id !== id));
     setLecciones((l) => l.filter((x) => x.modulo_id !== id));
+  };
+
+  const renombrarModulo = async (m: Modulo) => {
+    const nombre = prompt("Nuevo nombre del módulo", m.nombre)?.trim();
+    if (!nombre || nombre === m.nombre) return;
+    const { error } = await supabase.from("modulos_curso").update({ nombre }).eq("id", m.id);
+    if (error) return toast.error(error.message);
+    setModulos((arr) => arr.map((x) => (x.id === m.id ? { ...x, nombre } : x)));
+    toast.success("Módulo renombrado");
+  };
+
+  // Mantener presionada el asa y arrastrar (en celular, presión larga)
+  const sensores = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 6 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const ordenarModulos = async ({ active: a, over }: DragEndEvent) => {
+    if (!over || a.id === over.id) return;
+    const idx = modulos.findIndex((x) => x.id === a.id);
+    const dest = modulos.findIndex((x) => x.id === over.id);
+    if (idx < 0 || dest < 0) return;
+    const antes = modulos;
+    const nuevos = arrayMove(modulos, idx, dest);
+    const conOrden = nuevos.map((x, i) => ({ ...x, orden: i }));
+    const cambiados = conOrden.filter((x) => antes.find((o) => o.id === x.id)?.orden !== x.orden);
+    setModulos(conOrden);
+    const res = await Promise.all(
+      cambiados.map((x) =>
+        supabase.from("modulos_curso").update({ orden: x.orden }).eq("id", x.id),
+      ),
+    );
+    const err = res.find((r) => r.error)?.error;
+    if (err) {
+      toast.error(err.message);
+      setModulos(antes);
+    }
+  };
+
+  const abrirMover = async (m: Modulo) => {
+    setMoviendo(m);
+    setDestinoId("");
+    setDestinos([]);
+    const { data, error } = await supabase
+      .from("cursos")
+      .select("id,nombre")
+      .eq("tipo", curso?.tipo ?? "curso")
+      .neq("id", cursoId)
+      .order("orden");
+    if (error) return toast.error(error.message);
+    setDestinos((data as { id: string; nombre: string }[]) ?? []);
+  };
+
+  const confirmarMover = async () => {
+    if (!moviendo || !destinoId) return;
+    setGuardandoMov(true);
+    const { count, error: countErr } = await supabase
+      .from("modulos_curso")
+      .select("id", { count: "exact", head: true })
+      .eq("curso_id", destinoId);
+    if (countErr) {
+      setGuardandoMov(false);
+      return toast.error(countErr.message);
+    }
+    const { error } = await supabase
+      .from("modulos_curso")
+      .update({ curso_id: destinoId, orden: count ?? 0 })
+      .eq("id", moviendo.id);
+    setGuardandoMov(false);
+    if (error) return toast.error(error.message);
+    const destino = destinos.find((d) => d.id === destinoId)?.nombre ?? "otro curso";
+    const idsMovidas = new Set(
+      lecciones.filter((l) => l.modulo_id === moviendo.id).map((l) => l.id),
+    );
+    setModulos((arr) => arr.filter((x) => x.id !== moviendo.id));
+    setLecciones((arr) => arr.filter((l) => l.modulo_id !== moviendo.id));
+    setCompletadas((s) => new Set([...s].filter((id) => !idsMovidas.has(id))));
+    if (active?.modulo_id === moviendo.id) setActive(null);
+    setMoviendo(null);
+    toast.success(`Módulo movido a «${destino}»`);
+  };
+
+  const ordenarLecciones = async (modId: string, { active: a, over }: DragEndEvent) => {
+    if (!over || a.id === over.id) return;
+    const delModulo = lecciones.filter((x) => x.modulo_id === modId);
+    const idx = delModulo.findIndex((x) => x.id === a.id);
+    const dest = delModulo.findIndex((x) => x.id === over.id);
+    if (idx < 0 || dest < 0) return;
+    const antes = lecciones;
+    const conOrden = arrayMove(delModulo, idx, dest).map((x, i) => ({ ...x, orden: i }));
+    const cambiados = conOrden.filter(
+      (x) => delModulo.find((o) => o.id === x.id)?.orden !== x.orden,
+    );
+    let k = 0;
+    setLecciones(lecciones.map((x) => (x.modulo_id === modId ? conOrden[k++] : x)));
+    const res = await Promise.all(
+      cambiados.map((x) => supabase.from("lecciones").update({ orden: x.orden }).eq("id", x.id)),
+    );
+    const err = res.find((r) => r.error)?.error;
+    if (err) {
+      toast.error(err.message);
+      setLecciones(antes);
+    }
+  };
+
+  const moverLeccionAModulo = async (l: Leccion, destino: Modulo) => {
+    const orden =
+      Math.max(-1, ...lecciones.filter((x) => x.modulo_id === destino.id).map((x) => x.orden)) + 1;
+    const { error } = await supabase
+      .from("lecciones")
+      .update({ modulo_id: destino.id, orden })
+      .eq("id", l.id);
+    if (error) return toast.error(error.message);
+    const movida = { ...l, modulo_id: destino.id, orden };
+    setLecciones((arr) => [...arr.filter((x) => x.id !== l.id), movida]);
+    if (active?.id === l.id) setActive(movida);
+    setAbiertos((s) => new Set(s).add(destino.id));
+    toast.success(`Clase movida a «${destino.nombre}»`);
   };
 
   const subirLeccion = (modId: string) => {
@@ -581,118 +729,330 @@ export function CursoDetalle({
             </div>
           )}
 
-          {modulos.map((m, idx) => {
-            const todas = lecciones.filter((l) => l.modulo_id === m.id);
-            const q = busqueda.trim().toLowerCase();
-            const lecs = q ? todas.filter((l) => l.nombre.toLowerCase().includes(q)) : todas;
-            if (q && lecs.length === 0) return null;
-            const done = todas.filter((l) => completadas.has(l.id)).length;
-            const pct = todas.length ? Math.round((done / todas.length) * 100) : 0;
-            const abierto = q ? true : abiertos.has(m.id);
-            return (
-              <div key={m.id} className="rounded-xl border bg-card overflow-hidden">
-                <div className="px-3 py-3 flex items-center gap-3 bg-muted/30">
-                  <button
-                    onClick={() => setAbiertos((s) => { const n = new Set(s); n.has(m.id) ? n.delete(m.id) : n.add(m.id); return n; })}
-                    className="flex-1 min-w-0 flex items-center gap-3 text-left"
+          <DndContext
+            sensors={sensores}
+            collisionDetection={closestCenter}
+            onDragEnd={ordenarModulos}
+          >
+            <SortableContext
+              items={modulos.map((m) => m.id)}
+              strategy={verticalListSortingStrategy}
+            >
+              {modulos.map((m, idx) => {
+                const todas = lecciones.filter((l) => l.modulo_id === m.id);
+                const q = busqueda.trim().toLowerCase();
+                const lecs = q ? todas.filter((l) => l.nombre.toLowerCase().includes(q)) : todas;
+                if (q && lecs.length === 0) return null;
+                const done = todas.filter((l) => completadas.has(l.id)).length;
+                const pct = todas.length ? Math.round((done / todas.length) * 100) : 0;
+                const abierto = q ? true : abiertos.has(m.id);
+                return (
+                  <Ordenable
+                    key={m.id}
+                    id={m.id}
+                    disabled={!isStaff || !!q}
+                    className="rounded-xl border bg-card overflow-hidden"
                   >
-                    <span className="w-8 h-8 shrink-0 rounded-full border grid place-items-center text-xs font-semibold opacity-80">
-                      {idx + 1}
-                    </span>
-                    <span className="flex-1 min-w-0">
-                      <span className="block font-semibold text-sm truncate">{m.nombre}</span>
-                      <span className="flex items-center gap-2 mt-1">
-                        <span className="text-[11px] opacity-60 w-8">{pct}%</span>
-                        <span className="flex-1 h-1 rounded-full bg-muted overflow-hidden">
-                          <span className="block h-full bg-violet-gradient" style={{ width: `${pct}%` }} />
-                        </span>
-                      </span>
-                    </span>
-                    {abierto ? <ChevronUp className="w-4 h-4 opacity-60 shrink-0"/> : <ChevronDown className="w-4 h-4 opacity-60 shrink-0"/>}
-                  </button>
-                  {isStaff && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        disabled={uploadingFor !== null}
-                        onClick={() => subirLeccion(m.id)}
-                        title="Subir video (Bunny)"
-                        className="p-1.5 rounded border hover:bg-muted disabled:opacity-50"
-                      >
-                        {uploadingFor === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Upload className="w-3.5 h-3.5"/>}
-                      </button>
-                      <button
-                        onClick={() => agregarLeccionURL(m.id)}
-                        title="Agregar clase por URL (YouTube/Loom/MP4)"
-                        className="p-1.5 rounded border hover:bg-muted"
-                      >
-                        <Youtube className="w-3.5 h-3.5"/>
-                      </button>
-                      <button onClick={() => borrarModulo(m.id)} className="p-1.5 rounded opacity-50 hover:opacity-100">
-                        <Trash2 className="w-3.5 h-3.5"/>
-                      </button>
-                    </div>
-                  )}
-                </div>
-                {uploadingFor === m.id && (
-                  <div className="px-4 py-1 text-xs text-muted-foreground border-t">Subiendo… {uploadPct}%</div>
-                )}
-                {abierto && (
-                  <ul className="p-2 space-y-2 border-t">
-                    {lecs.map((l) => {
-                      const isActive = active?.id === l.id;
-                      const ok = completadas.has(l.id);
-                      const thumb = miniatura(l);
-                      return (
-                        <li key={l.id} className={`flex items-center gap-2 p-2 rounded-xl transition-colors ${isActive ? "bg-muted" : "hover:bg-muted/50"}`}>
-                          <button onClick={() => setActive(l)} className="flex-1 min-w-0 text-left flex items-center gap-3">
-                            <span className="relative w-[86px] h-[52px] shrink-0 rounded-lg overflow-hidden bg-muted grid place-items-center">
-                              {thumb ? (
-                                <img
-                                  src={thumb}
-                                  alt=""
-                                  loading="lazy"
-                                  className="w-full h-full object-cover"
-                                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
-                                />
-                              ) : (
-                                <Play className="w-5 h-5 opacity-40" />
-                              )}
-                              {isActive ? (
-                                <span className="absolute inset-0 bg-black/55 grid place-items-center gap-0.5 text-white text-[10px] font-semibold">
-                                  <Play className="w-4 h-4 fill-current" />
-                                  Tocando ahora
-                                </span>
-                              ) : l.duracion_min ? (
-                                <span className="absolute bottom-1 right-1 px-1 rounded bg-black/70 text-white text-[10px]">
-                                  {formatoDuracion(l.duracion_min)}
-                                </span>
-                              ) : null}
+                    {(asaModulo) => (
+                      <>
+                        <div className="px-3 py-3 flex items-center gap-3 bg-muted/30">
+                          {asaModulo}
+                          <button
+                            onClick={() => setAbiertos((s) => { const n = new Set(s); n.has(m.id) ? n.delete(m.id) : n.add(m.id); return n; })}
+                            className="flex-1 min-w-0 flex items-center gap-3 text-left"
+                          >
+                            <span className="w-8 h-8 shrink-0 rounded-full border grid place-items-center text-xs font-semibold opacity-80">
+                              {idx + 1}
                             </span>
-                            <span className="flex-1 min-w-0 text-sm leading-snug line-clamp-2">{l.nombre}</span>
+                            <span className="flex-1 min-w-0">
+                              <span className="block font-semibold text-sm truncate">{m.nombre}</span>
+                              <span className="flex items-center gap-2 mt-1">
+                                <span className="text-[11px] opacity-60 w-8">{pct}%</span>
+                                <span className="flex-1 h-1 rounded-full bg-muted overflow-hidden">
+                                  <span className="block h-full bg-violet-gradient" style={{ width: `${pct}%` }} />
+                                </span>
+                              </span>
+                            </span>
+                            {abierto ? <ChevronUp className="w-4 h-4 opacity-60 shrink-0"/> : <ChevronDown className="w-4 h-4 opacity-60 shrink-0"/>}
                           </button>
-                          {ok ? (
-                            <CheckCircle2 className="w-4 h-4 text-violet shrink-0"/>
-                          ) : (
-                            <Circle className="w-4 h-4 opacity-30 shrink-0"/>
-                          )}
                           {isStaff && (
-                            <button onClick={() => borrarLeccion(l)} className="p-1 opacity-40 hover:opacity-100">
-                              <Trash2 className="w-3 h-3"/>
-                            </button>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                disabled={uploadingFor !== null}
+                                onClick={() => subirLeccion(m.id)}
+                                title="Subir video (Bunny)"
+                                className="p-1.5 rounded border hover:bg-muted disabled:opacity-50"
+                              >
+                                {uploadingFor === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin"/> : <Upload className="w-3.5 h-3.5"/>}
+                              </button>
+                              <button
+                                onClick={() => agregarLeccionURL(m.id)}
+                                title="Agregar clase por URL (YouTube/Loom/MP4)"
+                                className="p-1.5 rounded border hover:bg-muted"
+                              >
+                                <Youtube className="w-3.5 h-3.5"/>
+                              </button>
+                              <DropdownMenu>
+                                <DropdownMenuTrigger
+                                  title="Más opciones del módulo"
+                                  className="p-1.5 rounded border hover:bg-muted outline-none"
+                                >
+                                  <EllipsisVertical className="w-3.5 h-3.5" />
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-52">
+                                  <DropdownMenuItem
+                                    onClick={() => renombrarModulo(m)}
+                                    className="flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <Pencil className="w-3.5 h-3.5" /> Renombrar
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() => abrirMover(m)}
+                                    className="flex items-center gap-2 cursor-pointer"
+                                  >
+                                    <FolderInput className="w-3.5 h-3.5" /> Mover a otro curso
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                              <button onClick={() => borrarModulo(m.id)} className="p-1.5 rounded opacity-50 hover:opacity-100">
+                                <Trash2 className="w-3.5 h-3.5"/>
+                              </button>
+                            </div>
                           )}
-                        </li>
-                      );
-                    })}
-                    {lecs.length === 0 && (
-                      <li className="px-4 py-3 text-xs text-muted-foreground italic">Sin clases todavía</li>
+                        </div>
+                        {uploadingFor === m.id && (
+                          <div className="px-4 py-1 text-xs text-muted-foreground border-t">Subiendo… {uploadPct}%</div>
+                        )}
+                        {abierto && (
+                          <DndContext
+                            sensors={sensores}
+                            collisionDetection={closestCenter}
+                            onDragEnd={(e) => ordenarLecciones(m.id, e)}
+                          >
+                            <SortableContext
+                              items={lecs.map((l) => l.id)}
+                              strategy={verticalListSortingStrategy}
+                            >
+                              <ul className="p-2 space-y-2 border-t">
+                                {lecs.map((l) => {
+                                  const isActive = active?.id === l.id;
+                                  const ok = completadas.has(l.id);
+                                  const thumb = miniatura(l);
+                                  return (
+                                    <Ordenable
+                                      key={l.id}
+                                      id={l.id}
+                                      as="li"
+                                      disabled={!isStaff || !!q}
+                                      className={`flex items-center gap-2 p-2 rounded-xl transition-colors ${isActive ? "bg-muted" : "hover:bg-muted/50"}`}
+                                    >
+                                      {(asaClase) => (
+                                        <>
+                                          {asaClase}
+                                          <button onClick={() => setActive(l)} className="flex-1 min-w-0 text-left flex items-center gap-3">
+                                            <span className="relative w-[86px] h-[52px] shrink-0 rounded-lg overflow-hidden bg-muted grid place-items-center">
+                                              {thumb ? (
+                                                <img
+                                                  src={thumb}
+                                                  alt=""
+                                                  loading="lazy"
+                                                  className="w-full h-full object-cover"
+                                                  onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
+                                                />
+                                              ) : (
+                                                <Play className="w-5 h-5 opacity-40" />
+                                              )}
+                                              {isActive ? (
+                                                <span className="absolute inset-0 bg-black/55 grid place-items-center gap-0.5 text-white text-[10px] font-semibold">
+                                                  <Play className="w-4 h-4 fill-current" />
+                                                  Tocando ahora
+                                                </span>
+                                              ) : l.duracion_min ? (
+                                                <span className="absolute bottom-1 right-1 px-1 rounded bg-black/70 text-white text-[10px]">
+                                                  {formatoDuracion(l.duracion_min)}
+                                                </span>
+                                              ) : null}
+                                            </span>
+                                            <span className="flex-1 min-w-0 text-sm leading-snug line-clamp-2">{l.nombre}</span>
+                                          </button>
+                                          {ok ? (
+                                            <CheckCircle2 className="w-4 h-4 text-violet shrink-0"/>
+                                          ) : (
+                                            <Circle className="w-4 h-4 opacity-30 shrink-0"/>
+                                          )}
+                                          {isStaff && modulos.length > 1 && (
+                                            <DropdownMenu>
+                                              <DropdownMenuTrigger
+                                                title="Mover la clase a otro módulo"
+                                                className="p-1 rounded opacity-50 hover:opacity-100 outline-none"
+                                              >
+                                                <FolderInput className="w-3.5 h-3.5" />
+                                              </DropdownMenuTrigger>
+                                              <DropdownMenuContent align="end" className="w-60">
+                                                <DropdownMenuLabel className="text-xs font-normal opacity-70">
+                                                  Mover a otro módulo
+                                                </DropdownMenuLabel>
+                                                {modulos
+                                                  .filter((o) => o.id !== m.id)
+                                                  .map((o) => (
+                                                    <DropdownMenuItem
+                                                      key={o.id}
+                                                      onClick={() => moverLeccionAModulo(l, o)}
+                                                      className="cursor-pointer"
+                                                    >
+                                                      <span className="truncate">{o.nombre}</span>
+                                                    </DropdownMenuItem>
+                                                  ))}
+                                              </DropdownMenuContent>
+                                            </DropdownMenu>
+                                          )}
+                                          {isStaff && (
+                                            <button onClick={() => borrarLeccion(l)} className="p-1 opacity-40 hover:opacity-100">
+                                              <Trash2 className="w-3 h-3"/>
+                                            </button>
+                                          )}
+                                        </>
+                                      )}
+                                    </Ordenable>
+                                  );
+                                })}
+                                {lecs.length === 0 && (
+                                  <li className="px-4 py-3 text-xs text-muted-foreground italic">Sin clases todavía</li>
+                                )}
+                              </ul>
+                            </SortableContext>
+                          </DndContext>
+                        )}
+                      </>
                     )}
-                  </ul>
-                )}
-              </div>
-            );
-          })}
+                  </Ordenable>
+                );
+              })}
+            </SortableContext>
+          </DndContext>
         </aside>
       </div>
+
+      {moviendo && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm grid place-items-center p-4"
+          onClick={() => !guardandoMov && setMoviendo(null)}
+        >
+          <div
+            className="bg-card border rounded-2xl w-full max-w-md overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3 border-b">
+              <h3 className="font-semibold">Mover módulo a otro curso</h3>
+              <button
+                onClick={() => setMoviendo(null)}
+                disabled={guardandoMov}
+                className="opacity-60 hover:opacity-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4">
+              <p className="text-sm">
+                <span className="font-semibold">{moviendo.nombre}</span>
+                <span className="text-muted-foreground">
+                  {" "}
+                  · {lecciones.filter((l) => l.modulo_id === moviendo.id).length} clases
+                </span>
+              </p>
+              <div>
+                <label className="text-xs font-medium">Curso de destino</label>
+                <select
+                  value={destinoId}
+                  onChange={(e) => setDestinoId(e.target.value)}
+                  className="mt-1 w-full px-3 py-2 rounded-lg border bg-background text-sm"
+                >
+                  <option value="">Elige un curso…</option>
+                  {destinos.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="rounded-lg bg-muted/40 p-3 text-xs text-muted-foreground">
+                Se mueven también todas sus clases, videos y recursos, y se conserva el progreso de
+                los alumnos. El módulo quedará al final del curso de destino y solo lo verán quienes
+                tengan acceso a ese curso.
+              </div>
+            </div>
+            <div className="px-5 py-3 border-t flex justify-end gap-2">
+              <button
+                onClick={() => setMoviendo(null)}
+                disabled={guardandoMov}
+                className="px-3 py-2 rounded-lg border text-sm"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={confirmarMover}
+                disabled={!destinoId || guardandoMov}
+                className="px-3 py-2 rounded-lg bg-violet-gradient text-white text-sm flex items-center gap-1 disabled:opacity-50"
+              >
+                {guardandoMov && <Loader2 className="w-3 h-3 animate-spin" />}
+                Mover
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+// Fila que se puede arrastrar para ordenar; quien la usa decide dónde va el asa
+function Ordenable({
+  id,
+  disabled,
+  as = "div",
+  className,
+  children,
+}: {
+  id: string;
+  disabled?: boolean;
+  as?: "div" | "li";
+  className?: string;
+  children: (asa: React.ReactNode) => React.ReactNode;
+}) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    setActivatorNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({ id, disabled });
+  const Tag = as;
+  const asa = disabled ? null : (
+    <button
+      type="button"
+      ref={setActivatorNodeRef}
+      {...attributes}
+      {...listeners}
+      title="Mantén presionado y arrastra para ordenar"
+      className="p-1 -ml-1 rounded shrink-0 cursor-grab active:cursor-grabbing touch-none opacity-40 hover:opacity-100"
+    >
+      <GripVertical className="w-4 h-4" />
+    </button>
+  );
+  return (
+    <Tag
+      ref={setNodeRef}
+      style={{
+        transform: CSS.Translate.toString(transform),
+        transition,
+        position: "relative",
+        zIndex: isDragging ? 20 : undefined,
+      }}
+      className={`${className ?? ""}${isDragging ? " shadow-xl ring-2 ring-violet-400/60 bg-card" : ""}`}
+    >
+      {children(asa)}
+    </Tag>
   );
 }
