@@ -1,6 +1,7 @@
 import { subirImagen, esImagen } from "@/lib/cloudinary";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/lib/auth-context";
 import { ArrowLeft, Plus, Trash2, Upload, Loader2, Play, CheckCircle2, Circle, Link as LinkIcon, Paperclip, FileText, Save, Pencil, Youtube, ChevronDown, ChevronUp, Search, EllipsisVertical, GripVertical, FolderInput, X, ExternalLink } from "lucide-react";
@@ -14,13 +15,19 @@ import {
 } from "@/components/ui/dropdown-menu";
 import {
   DndContext,
+  DragOverlay,
   KeyboardSensor,
   MouseSensor,
   TouchSensor,
   closestCenter,
+  pointerWithin,
+  useDroppable,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
 } from "@dnd-kit/core";
 import {
   SortableContext,
@@ -320,26 +327,137 @@ export function CursoDetalle({
     toast.success(`Módulo movido a «${destino}»`);
   };
 
-  const ordenarLecciones = async (modId: string, { active: a, over }: DragEndEvent) => {
-    if (!over || a.id === over.id) return;
-    const delModulo = lecciones.filter((x) => x.modulo_id === modId);
-    const idx = delModulo.findIndex((x) => x.id === a.id);
-    const dest = delModulo.findIndex((x) => x.id === over.id);
-    if (idx < 0 || dest < 0) return;
-    const antes = lecciones;
-    const conOrden = arrayMove(delModulo, idx, dest).map((x, i) => ({ ...x, orden: i }));
-    const cambiados = conOrden.filter(
-      (x) => delModulo.find((o) => o.id === x.id)?.orden !== x.orden,
+  // Arrastre de clases: se pueden ordenar y pasar de un módulo a otro
+  const [arrastrada, setArrastrada] = useState<Leccion | null>(null);
+  const leccionesAntes = useRef<Leccion[]>([]);
+  // La clase puede ocultarse al pasar a un módulo cerrado, por eso se recuerda aquí
+  const idArrastrada = useRef<string | null>(null);
+  const esClase = (a: { id: string | number }) => idArrastrada.current === a.id;
+
+  const tipoDe = (x: { data: { current?: Record<string, unknown> } } | null) =>
+    x?.data.current?.tipo as "modulo" | "leccion" | "zona" | undefined;
+
+  // Módulo al que apunta lo que está debajo del cursor (una clase, la lista o la cabecera)
+  const moduloBajo = (over: DragOverEvent["over"]) => {
+    if (!over) return null;
+    const tipo = tipoDe(over);
+    if (tipo === "leccion") return lecciones.find((l) => l.id === over.id)?.modulo_id ?? null;
+    if (tipo === "zona") return (over.data.current?.moduloId as string) ?? null;
+    if (tipo === "modulo") return String(over.id);
+    return null;
+  };
+
+  const deteccion: CollisionDetection = (args) => {
+    const de = (t: string) => args.droppableContainers.filter((c) => tipoDe(c) === t);
+    if (!esClase(args.active)) return closestCenter({ ...args, droppableContainers: de("modulo") });
+    const bajo = pointerWithin({ ...args, droppableContainers: [...de("leccion"), ...de("zona")] });
+    const clase = bajo.find(
+      (c) => tipoDe(args.droppableContainers.find((d) => d.id === c.id) ?? null) === "leccion",
     );
-    let k = 0;
-    setLecciones(lecciones.map((x) => (x.modulo_id === modId ? conOrden[k++] : x)));
+    if (clase) return [clase];
+    const zona = bajo[0] && args.droppableContainers.find((d) => d.id === bajo[0].id);
+    if (zona) {
+      const moduloId = zona.data.current?.moduloId;
+      const suyas = de("leccion").filter(
+        (c) => lecciones.find((l) => l.id === c.id)?.modulo_id === moduloId,
+      );
+      return suyas.length ? closestCenter({ ...args, droppableContainers: suyas }) : [bajo[0]];
+    }
+    const cabecera = pointerWithin({ ...args, droppableContainers: de("modulo") });
+    if (cabecera.length) return cabecera;
+    return closestCenter({ ...args, droppableContainers: [...de("leccion"), ...de("zona")] });
+  };
+
+  const empezarArrastre = ({ active: a }: DragStartEvent) => {
+    if (tipoDe(a) !== "leccion") return;
+    idArrastrada.current = String(a.id);
+    leccionesAntes.current = lecciones;
+    setArrastrada(lecciones.find((l) => l.id === a.id) ?? null);
+  };
+
+  // Mientras se arrastra, la clase pasa al módulo que está debajo del cursor
+  const arrastrarSobre = ({ active: a, over }: DragOverEvent) => {
+    if (!esClase(a) || !over || over.id === a.id) return;
+    const destino = moduloBajo(over);
+    const origen = lecciones.find((l) => l.id === a.id)?.modulo_id;
+    if (!destino || !origen || destino === origen) return;
+    setLecciones((prev) => {
+      const actual = prev.find((l) => l.id === a.id);
+      if (!actual) return prev;
+      const resto = prev.filter((l) => l.id !== a.id);
+      const movida = { ...actual, modulo_id: destino };
+      let pos = -1;
+      if (tipoDe(over) === "leccion") {
+        const i = resto.findIndex((l) => l.id === over.id);
+        const r = a.rect.current.translated;
+        const abajo = r ? r.top + r.height / 2 > over.rect.top + over.rect.height / 2 : false;
+        if (i >= 0) pos = i + (abajo ? 1 : 0);
+      } else {
+        let ultima = -1;
+        resto.forEach((l, i) => {
+          if (l.modulo_id === destino) ultima = i;
+        });
+        pos = ultima >= 0 ? ultima + 1 : resto.length;
+      }
+      if (pos < 0) pos = resto.length;
+      return [...resto.slice(0, pos), movida, ...resto.slice(pos)];
+    });
+  };
+
+  const cancelarArrastre = () => {
+    if (idArrastrada.current) setLecciones(leccionesAntes.current);
+    idArrastrada.current = null;
+    setArrastrada(null);
+  };
+
+  const terminarArrastre = async (e: DragEndEvent) => {
+    if (!esClase(e.active)) return ordenarModulos(e);
+    const { active: a, over } = e;
+    const antes = leccionesAntes.current;
+    idArrastrada.current = null;
+    setArrastrada(null);
+    if (!over) return setLecciones(antes);
+    let lista = lecciones;
+    if (tipoDe(over) === "leccion" && over.id !== a.id) {
+      const i = lista.findIndex((l) => l.id === a.id);
+      const j = lista.findIndex((l) => l.id === over.id);
+      if (i >= 0 && j >= 0 && lista[i].modulo_id === lista[j].modulo_id)
+        lista = arrayMove(lista, i, j);
+    }
+    const cuenta = new Map<string, number>();
+    lista = lista.map((l) => {
+      const n = cuenta.get(l.modulo_id) ?? 0;
+      cuenta.set(l.modulo_id, n + 1);
+      return l.orden === n ? l : { ...l, orden: n };
+    });
+    setLecciones(lista);
+    const cambiadas = lista.filter((l) => {
+      const o = antes.find((x) => x.id === l.id);
+      return !o || o.orden !== l.orden || o.modulo_id !== l.modulo_id;
+    });
+    if (!cambiadas.length) return;
     const res = await Promise.all(
-      cambiados.map((x) => supabase.from("lecciones").update({ orden: x.orden }).eq("id", x.id)),
+      cambiadas.map((l) => {
+        const o = antes.find((x) => x.id === l.id);
+        const cambios =
+          o && o.modulo_id !== l.modulo_id
+            ? { orden: l.orden, modulo_id: l.modulo_id }
+            : { orden: l.orden };
+        return supabase.from("lecciones").update(cambios).eq("id", l.id);
+      }),
     );
     const err = res.find((r) => r.error)?.error;
     if (err) {
       toast.error(err.message);
-      setLecciones(antes);
+      return setLecciones(antes);
+    }
+    const movida = lista.find((l) => l.id === a.id);
+    const deAntes = antes.find((l) => l.id === a.id);
+    if (movida && deAntes && movida.modulo_id !== deAntes.modulo_id) {
+      if (active?.id === movida.id) setActive(movida);
+      setAbiertos((s) => new Set(s).add(movida.modulo_id));
+      const nombre = modulos.find((m) => m.id === movida.modulo_id)?.nombre ?? "otro módulo";
+      toast.success(`Clase movida a «${nombre}»`);
     }
   };
 
@@ -745,8 +863,11 @@ export function CursoDetalle({
 
           <DndContext
             sensors={sensores}
-            collisionDetection={closestCenter}
-            onDragEnd={ordenarModulos}
+            collisionDetection={deteccion}
+            onDragStart={empezarArrastre}
+            onDragOver={arrastrarSobre}
+            onDragEnd={terminarArrastre}
+            onDragCancel={cancelarArrastre}
           >
             <SortableContext
               items={modulos.map((m) => m.id)}
@@ -764,8 +885,9 @@ export function CursoDetalle({
                   <Ordenable
                     key={m.id}
                     id={m.id}
+                    datos={{ tipo: "modulo" }}
                     disabled={!isStaff || !!q}
-                    className="rounded-xl border bg-card overflow-hidden"
+                    className={`rounded-xl border bg-card overflow-hidden${arrastrada && arrastrada.modulo_id !== m.id && todas.some((l) => l.id === arrastrada.id) ? " ring-2 ring-violet-400/60" : ""}`}
                   >
                     {(asaModulo) => (
                       <>
@@ -838,16 +960,12 @@ export function CursoDetalle({
                           <div className="px-4 py-1 text-xs text-muted-foreground border-t">Subiendo… {uploadPct}%</div>
                         )}
                         {abierto && (
-                          <DndContext
-                            sensors={sensores}
-                            collisionDetection={closestCenter}
-                            onDragEnd={(e) => ordenarLecciones(m.id, e)}
-                          >
+                          <>
                             <SortableContext
                               items={lecs.map((l) => l.id)}
                               strategy={verticalListSortingStrategy}
                             >
-                              <ul className="p-2 space-y-2 border-t">
+                              <ZonaClases moduloId={m.id} className="p-2 space-y-2 border-t">
                                 {lecs.map((l) => {
                                   const isActive = active?.id === l.id;
                                   const ok = completadas.has(l.id);
@@ -857,6 +975,8 @@ export function CursoDetalle({
                                       key={l.id}
                                       id={l.id}
                                       as="li"
+                                      datos={{ tipo: "leccion" }}
+                                      fantasma
                                       disabled={!isStaff || !!q}
                                       className={`flex items-center gap-2 p-2 rounded-xl transition-colors ${isActive ? "bg-muted" : "hover:bg-muted/50"}`}
                                     >
@@ -931,11 +1051,13 @@ export function CursoDetalle({
                                   );
                                 })}
                                 {lecs.length === 0 && (
-                                  <li className="px-4 py-3 text-xs text-muted-foreground italic">Sin clases todavía</li>
+                                  <li className="px-4 py-3 text-xs text-muted-foreground italic">
+                                    {arrastrada ? "Suelta aquí la clase" : "Sin clases todavía"}
+                                  </li>
                                 )}
-                              </ul>
+                              </ZonaClases>
                             </SortableContext>
-                          </DndContext>
+                          </>
                         )}
                       </>
                     )}
@@ -943,6 +1065,31 @@ export function CursoDetalle({
                 );
               })}
             </SortableContext>
+            {typeof document !== "undefined" &&
+              createPortal(
+                <DragOverlay>
+                  {arrastrada ? (
+                    <div className="flex items-center gap-3 p-2 rounded-xl border bg-card shadow-xl ring-2 ring-violet-400/60 cursor-grabbing">
+                      <GripVertical className="w-4 h-4 opacity-40 shrink-0" />
+                      <span className="w-[86px] h-[52px] shrink-0 rounded-lg overflow-hidden bg-muted grid place-items-center">
+                        {miniatura(arrastrada) ? (
+                          <img
+                            src={miniatura(arrastrada)!}
+                            alt=""
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Play className="w-5 h-5 opacity-40" />
+                        )}
+                      </span>
+                      <span className="flex-1 min-w-0 text-sm leading-snug line-clamp-2">
+                        {arrastrada.nombre}
+                      </span>
+                    </div>
+                  ) : null}
+                </DragOverlay>,
+                document.body,
+              )}
           </DndContext>
         </aside>
       </div>
@@ -1024,12 +1171,16 @@ function Ordenable({
   id,
   disabled,
   as = "div",
+  datos,
+  fantasma,
   className,
   children,
 }: {
   id: string;
   disabled?: boolean;
   as?: "div" | "li";
+  datos?: Record<string, unknown>;
+  fantasma?: boolean;
   className?: string;
   children: (asa: React.ReactNode) => React.ReactNode;
 }) {
@@ -1041,7 +1192,7 @@ function Ordenable({
     transform,
     transition,
     isDragging,
-  } = useSortable({ id, disabled });
+  } = useSortable({ id, disabled, data: datos });
   const Tag = as;
   const asa = disabled ? null : (
     <button
@@ -1064,9 +1215,27 @@ function Ordenable({
         position: "relative",
         zIndex: isDragging ? 20 : undefined,
       }}
-      className={`${className ?? ""}${isDragging ? " shadow-xl ring-2 ring-violet-400/60 bg-card" : ""}`}
+      className={`${className ?? ""}${isDragging ? (fantasma ? " opacity-30" : " shadow-xl ring-2 ring-violet-400/60 bg-card") : ""}`}
     >
       {children(asa)}
     </Tag>
+  );
+}
+
+// Lista de clases de un módulo; también recibe clases arrastradas desde otro módulo
+function ZonaClases({
+  moduloId,
+  className,
+  children,
+}: {
+  moduloId: string;
+  className?: string;
+  children: React.ReactNode;
+}) {
+  const { setNodeRef } = useDroppable({ id: `zona:${moduloId}`, data: { tipo: "zona", moduloId } });
+  return (
+    <ul ref={setNodeRef} className={className}>
+      {children}
+    </ul>
   );
 }
