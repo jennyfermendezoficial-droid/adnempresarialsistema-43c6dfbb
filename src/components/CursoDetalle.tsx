@@ -329,6 +329,7 @@ export function CursoDetalle({
 
   // Arrastre de clases: se pueden ordenar y pasar de un módulo a otro
   const [arrastrada, setArrastrada] = useState<Leccion | null>(null);
+  const [moduloDestino, setModuloDestino] = useState<string | null>(null);
   const leccionesAntes = useRef<Leccion[]>([]);
   // La clase puede ocultarse al pasar a un módulo cerrado, por eso se recuerda aquí
   const idArrastrada = useRef<string | null>(null);
@@ -365,6 +366,7 @@ export function CursoDetalle({
     }
     const cabecera = pointerWithin({ ...args, droppableContainers: de("modulo") });
     if (cabecera.length) return cabecera;
+    if (args.pointerCoordinates) return [];
     return closestCenter({ ...args, droppableContainers: [...de("leccion"), ...de("zona")] });
   };
 
@@ -375,39 +377,18 @@ export function CursoDetalle({
     setArrastrada(lecciones.find((l) => l.id === a.id) ?? null);
   };
 
-  // Mientras se arrastra, la clase pasa al módulo que está debajo del cursor
+  // Mientras se arrastra solo se marca el módulo de destino; la clase se mueve al soltarla.
+  // Así la lista no cambia de tamaño a mitad del arrastre y no rebota entre módulos.
   const arrastrarSobre = ({ active: a, over }: DragOverEvent) => {
-    if (!esClase(a) || !over || over.id === a.id) return;
-    const destino = moduloBajo(over);
-    const origen = lecciones.find((l) => l.id === a.id)?.modulo_id;
-    if (!destino || !origen || destino === origen) return;
-    setLecciones((prev) => {
-      const actual = prev.find((l) => l.id === a.id);
-      if (!actual) return prev;
-      const resto = prev.filter((l) => l.id !== a.id);
-      const movida = { ...actual, modulo_id: destino };
-      let pos = -1;
-      if (tipoDe(over) === "leccion") {
-        const i = resto.findIndex((l) => l.id === over.id);
-        const r = a.rect.current.translated;
-        const abajo = r ? r.top + r.height / 2 > over.rect.top + over.rect.height / 2 : false;
-        if (i >= 0) pos = i + (abajo ? 1 : 0);
-      } else {
-        let ultima = -1;
-        resto.forEach((l, i) => {
-          if (l.modulo_id === destino) ultima = i;
-        });
-        pos = ultima >= 0 ? ultima + 1 : resto.length;
-      }
-      if (pos < 0) pos = resto.length;
-      return [...resto.slice(0, pos), movida, ...resto.slice(pos)];
-    });
+    if (!esClase(a)) return;
+    const destino = over && over.id !== a.id ? moduloBajo(over) : null;
+    setModuloDestino((d) => (d === destino ? d : destino));
   };
 
   const cancelarArrastre = () => {
-    if (idArrastrada.current) setLecciones(leccionesAntes.current);
     idArrastrada.current = null;
     setArrastrada(null);
+    setModuloDestino(null);
   };
 
   const terminarArrastre = async (e: DragEndEvent) => {
@@ -416,13 +397,37 @@ export function CursoDetalle({
     const antes = leccionesAntes.current;
     idArrastrada.current = null;
     setArrastrada(null);
-    if (!over) return setLecciones(antes);
+    setModuloDestino(null);
+    if (!over) return;
+    const origen = lecciones.find((l) => l.id === a.id);
+    const destino = over.id === a.id ? origen?.modulo_id : moduloBajo(over);
+    if (!origen || !destino) return;
     let lista = lecciones;
-    if (tipoDe(over) === "leccion" && over.id !== a.id) {
-      const i = lista.findIndex((l) => l.id === a.id);
-      const j = lista.findIndex((l) => l.id === over.id);
-      if (i >= 0 && j >= 0 && lista[i].modulo_id === lista[j].modulo_id)
-        lista = arrayMove(lista, i, j);
+    if (destino === origen.modulo_id) {
+      if (tipoDe(over) === "leccion" && over.id !== a.id) {
+        const i = lista.findIndex((l) => l.id === a.id);
+        const j = lista.findIndex((l) => l.id === over.id);
+        if (i >= 0 && j >= 0) lista = arrayMove(lista, i, j);
+      }
+    } else {
+      // Pasa a otro módulo: antes o después de la clase de debajo, o al final del módulo
+      const resto = lista.filter((l) => l.id !== a.id);
+      let pos = -1;
+      if (tipoDe(over) === "leccion") {
+        const i = resto.findIndex((l) => l.id === over.id);
+        const r = a.rect.current.translated;
+        const abajo = r ? r.top + r.height / 2 > over.rect.top + over.rect.height / 2 : true;
+        if (i >= 0) pos = i + (abajo ? 1 : 0);
+      }
+      if (pos < 0) {
+        let ultima = -1;
+        resto.forEach((l, i) => {
+          if (l.modulo_id === destino) ultima = i;
+        });
+        pos = ultima >= 0 ? ultima + 1 : resto.length;
+      }
+      const movida = { ...origen, modulo_id: destino };
+      lista = [...resto.slice(0, pos), movida, ...resto.slice(pos)];
     }
     const cuenta = new Map<string, number>();
     lista = lista.map((l) => {
@@ -887,7 +892,7 @@ export function CursoDetalle({
                     id={m.id}
                     datos={{ tipo: "modulo" }}
                     disabled={!isStaff || !!q}
-                    className={`rounded-xl border bg-card overflow-hidden${arrastrada && arrastrada.modulo_id !== m.id && todas.some((l) => l.id === arrastrada.id) ? " ring-2 ring-violet-400/60" : ""}`}
+                    className={`rounded-xl border bg-card overflow-hidden${arrastrada && arrastrada.modulo_id !== m.id && moduloDestino === m.id ? " ring-2 ring-violet-400/60" : ""}`}
                   >
                     {(asaModulo) => (
                       <>
