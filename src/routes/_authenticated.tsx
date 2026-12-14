@@ -6,6 +6,7 @@ import { TopNav } from "@/components/TopNav";
 import { Logo, BrandName } from "@/components/Logo";
 import { PostClassRatingModal } from "@/components/PostClassRatingModal";
 import { FichaProfesorModal } from "@/components/FichaProfesorModal";
+import { RegistroHistoricoClaseProfesor } from "@/components/RegistroHistoricoClaseProfesor";
 import { ChatsPopover } from "@/components/ChatsPopover";
 import { NotificationsPopover } from "@/components/NotificationsPopover";
 import { useGlobalNotifications } from "@/hooks/useGlobalNotifications";
@@ -116,6 +117,7 @@ function AuthedLayout() {
           </div>
         </header>
         <div className="flex-1">
+          {pathname.startsWith("/mis-clases-asignadas") && <RegistroHistoricoClaseProfesor />}
           <Outlet />
         </div>
       </main>

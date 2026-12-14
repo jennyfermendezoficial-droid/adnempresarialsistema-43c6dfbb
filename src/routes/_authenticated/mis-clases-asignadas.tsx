@@ -63,6 +63,14 @@ function Page() {
     toast.success("Sesión eliminada · queda registrada en informes");
   };
 
+  // Al registrar una clase o sesión histórica desde el panel de arriba, se recarga la lista
+  const [recarga, setRecarga] = useState(0);
+  useEffect(() => {
+    const recargar = () => setRecarga((n) => n + 1);
+    window.addEventListener("adn:clase-historica-registrada", recargar);
+    return () => window.removeEventListener("adn:clase-historica-registrada", recargar);
+  }, []);
+
   useEffect(() => {
     if (!uid) return;
     setLoading(true);
@@ -92,7 +100,7 @@ function Page() {
       }
       setLoading(false);
     })();
-  }, [uid, isStaff, anioSel, mesSel]);
+  }, [uid, isStaff, anioSel, mesSel, recarga]);
 
   useEffect(() => {
     supabase.rpc("listar_profesores").then(({ data }) => {
