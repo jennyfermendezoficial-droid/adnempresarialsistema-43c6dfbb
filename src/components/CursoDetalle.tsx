@@ -641,7 +641,12 @@ export function CursoDetalle({
         toast.success("Archivo subido");
         return;
       }
-      const path = `${cursoId}/${active.id}/${Date.now()}-${file.name}`;
+      // El almacenamiento no acepta tildes, ñ ni símbolos en la ruta; el nombre original se guarda en el recurso
+      const nombreSeguro = file.name
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^\w.-]/g, "_");
+      const path = `${cursoId}/${active.id}/${Date.now()}-${nombreSeguro}`;
       const { error: upErr } = await supabase.storage.from("course-media").upload(path, file, { upsert: false });
       if (upErr) throw upErr;
       const { data: signed, error: signErr } = await supabase.storage.from("course-media").createSignedUrl(path, 60 * 60 * 24 * 365);
