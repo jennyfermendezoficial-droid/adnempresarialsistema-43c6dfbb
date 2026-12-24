@@ -48,6 +48,21 @@ interface Leccion { id: string; modulo_id: string; nombre: string; descripcion: 
 // Acepta el enlace de Loom (share o embed) o el código de inserción completo
 const loomId = (v: string) => v.match(/loom\.com\/(?:share|embed)\/([0-9a-f]{32})/i)?.[1] ?? null;
 
+// El almacenamiento no acepta tildes, ñ ni símbolos en la ruta; el nombre original se guarda en el recurso
+const nombreSeguro = (nombre: string) =>
+  nombre
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\w.-]/g, "_");
+
+const extension = (nombre: string) => nombre.match(/\.([a-z0-9]{1,5})$/i)?.[1].toUpperCase() ?? "";
+
+// Una clase sin video cuyo primer recurso es un archivo se muestra como documento
+const documentoDe = (l: Leccion | null) => {
+  const r = l && !l.bunny_video_id ? l.recursos_adjuntos?.[0] : null;
+  return r?.tipo === "archivo" ? r : null;
+};
+
 export function CursoDetalle({
   cursoId,
   volver,
@@ -79,6 +94,7 @@ export function CursoDetalle({
   const [editLec, setEditLec] = useState<{ descripcion: string } | null>(null);
   const [savingLec, setSavingLec] = useState(false);
   const [uploadingRecurso, setUploadingRecurso] = useState(false);
+  const [subiendoDoc, setSubiendoDoc] = useState<string | null>(null);
   const [videoStatus, setVideoStatus] = useState<{ ready: boolean; failed: boolean; encodeProgress: number; status: number } | null>(null);
   const [abiertos, setAbiertos] = useState<Set<string>>(new Set());
   const [busqueda, setBusqueda] = useState("");
@@ -555,8 +571,69 @@ export function CursoDetalle({
     }
   };
 
+  const documentoInputRef = useRef<HTMLInputElement>(null);
+  const moduloDelDocumento = useRef<string | null>(null);
+
+  const elegirDocumento = (modId: string) => {
+    moduloDelDocumento.current = modId;
+    documentoInputRef.current?.click();
+  };
+
+  const onDocumento = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    const modId = moduloDelDocumento.current;
+    if (!file || !modId) return;
+    const nombre = prompt("Nombre del documento", file.name.replace(/\.[^.]+$/, ""))?.trim();
+    if (!nombre) return;
+    try {
+      setSubiendoDoc(modId);
+      const id = crypto.randomUUID();
+      const path = `${cursoId}/${id}/${Date.now()}-${nombreSeguro(file.name)}`;
+      const archivos = supabase.storage.from("course-media");
+      const { error: upErr } = await archivos.upload(path, file, { upsert: false });
+      if (upErr) throw upErr;
+      const { data: signed, error: signErr } = await archivos.createSignedUrl(
+        path,
+        60 * 60 * 24 * 365 * 10,
+      );
+      if (signErr) throw signErr;
+      const recursos: Recurso[] = [{ tipo: "archivo", nombre: file.name, url: signed.signedUrl }];
+      const orden =
+        Math.max(-1, ...lecciones.filter((l) => l.modulo_id === modId).map((l) => l.orden)) + 1;
+      const { data, error } = await supabase
+        .from("lecciones")
+        .insert({
+          id,
+          modulo_id: modId,
+          nombre,
+          orden,
+          recursos_adjuntos: recursos as unknown as never,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      const nueva = data as unknown as Leccion;
+      setLecciones((l) => [...l, nueva]);
+      setAbiertos((s) => new Set(s).add(modId));
+      setActive(nueva);
+      toast.success("Documento subido");
+    } catch (err) {
+      const msg = (err as Error).message || "";
+      toast.error(
+        /maximum allowed size|too large/i.test(msg)
+          ? "El documento es demasiado pesado."
+          : msg || "Error subiendo el documento",
+      );
+    } finally {
+      setSubiendoDoc(null);
+      moduloDelDocumento.current = null;
+    }
+  };
+
   const borrarLeccion = async (l: Leccion) => {
-    if (!confirm("¿Eliminar clase y su video?")) return;
+    const aviso = documentoDe(l) ? "¿Eliminar este documento?" : "¿Eliminar clase y su video?";
+    if (!confirm(aviso)) return;
     try {
       if (l.bunny_video_id && /^[0-9a-f-]{20,}$/i.test(l.bunny_video_id)) {
         await removeBunny({ data: { videoId: l.bunny_video_id } }).catch(() => {});
@@ -641,12 +718,7 @@ export function CursoDetalle({
         toast.success("Archivo subido");
         return;
       }
-      // El almacenamiento no acepta tildes, ñ ni símbolos en la ruta; el nombre original se guarda en el recurso
-      const nombreSeguro = file.name
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^\w.-]/g, "_");
-      const path = `${cursoId}/${active.id}/${Date.now()}-${nombreSeguro}`;
+      const path = `${cursoId}/${active.id}/${Date.now()}-${nombreSeguro(file.name)}`;
       const { error: upErr } = await supabase.storage.from("course-media").upload(path, file, { upsert: false });
       if (upErr) throw upErr;
       const { data: signed, error: signErr } = await supabase.storage.from("course-media").createSignedUrl(path, 60 * 60 * 24 * 365);
@@ -663,11 +735,20 @@ export function CursoDetalle({
   const totalLec = lecciones.length;
   const hechas = completadas.size;
   const pct = totalLec ? Math.round((hechas / totalLec) * 100) : 0;
+  const documento = documentoDe(active);
+  const esPdf = !!documento && extension(documento.nombre) === "PDF";
 
   return (
     <div className="min-h-screen">
       <input ref={fileInputRef} type="file" accept="video/*" hidden onChange={onFileChosen} />
       <input ref={recursoFileRef} type="file" hidden onChange={onRecursoFile} />
+      <input
+        ref={documentoInputRef}
+        type="file"
+        accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.txt,.zip"
+        hidden
+        onChange={onDocumento}
+      />
 
       {/* Header con portada */}
       <div className="relative h-56 overflow-hidden">
@@ -704,8 +785,32 @@ export function CursoDetalle({
       <div className="max-w-6xl mx-auto p-6 grid lg:grid-cols-3 gap-6">
         {/* Reproductor */}
         <div className="lg:col-span-2 space-y-4">
-          <div className="rounded-2xl overflow-hidden bg-black aspect-video">
-            {active?.bunny_video_id ? (
+          <div
+            className={`rounded-2xl overflow-hidden ${documento ? "border bg-card" : "bg-black"} ${esPdf ? "h-[75vh]" : "aspect-video"}`}
+          >
+            {documento && esPdf ? (
+              <iframe
+                key={documento.url}
+                src={`${documento.url}#navpanes=0&view=FitH`}
+                title={active?.nombre}
+                className="w-full h-full"
+              />
+            ) : documento ? (
+              <div className="w-full h-full grid place-items-center text-center p-6">
+                <div className="space-y-3 max-w-sm">
+                  <FileText className="w-12 h-12 mx-auto text-violet" />
+                  <p className="font-semibold break-words">{documento.nombre}</p>
+                  <a
+                    href={documento.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-4 py-2 rounded-lg bg-violet-gradient text-white text-sm"
+                  >
+                    <ExternalLink className="w-4 h-4" /> Abrir documento
+                  </a>
+                </div>
+              </div>
+            ) : active?.bunny_video_id ? (
               loomId(active.bunny_video_id) ? (
                 <iframe
                   key={active.bunny_video_id}
@@ -810,10 +915,21 @@ export function CursoDetalle({
                 </div>
               )}
 
-              {(active.recursos_adjuntos?.length ?? 0) > 0 && (
+              {documento && esPdf && (
+                <a
+                  href={documento.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-3 inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg bg-violet-gradient text-white"
+                >
+                  <ExternalLink className="w-3 h-3" /> Abrir en otra pestaña
+                </a>
+              )}
+
+              {(active.recursos_adjuntos?.length ?? 0) > (documento ? 1 : 0) && (
                 <div className="mt-4 space-y-1.5">
                   <div className="text-xs uppercase tracking-wider opacity-60">Recursos</div>
-                  {(active.recursos_adjuntos ?? []).map((r, i) => (
+                  {(active.recursos_adjuntos ?? []).map((r, i) => r !== documento && (
                     <div key={i} className="flex items-center gap-2 px-3 py-2 rounded-lg border bg-muted/30 text-sm">
                       {r.tipo === "link" ? <LinkIcon className="w-3.5 h-3.5 opacity-60"/> : <FileText className="w-3.5 h-3.5 opacity-60"/>}
                       <a href={r.url} target="_blank" rel="noreferrer" className="flex-1 truncate hover:underline">{r.nombre}</a>
@@ -980,6 +1096,7 @@ export function CursoDetalle({
                                   const isActive = active?.id === l.id;
                                   const ok = completadas.has(l.id);
                                   const thumb = miniatura(l);
+                                  const doc = documentoDe(l);
                                   return (
                                     <Ordenable
                                       key={l.id}
@@ -1003,13 +1120,24 @@ export function CursoDetalle({
                                                   className="w-full h-full object-cover"
                                                   onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = "none"; }}
                                                 />
+                                              ) : doc ? (
+                                                <span
+                                                  className={`grid place-items-center gap-0.5 text-violet text-[10px] font-semibold ${isActive ? "invisible" : ""}`}
+                                                >
+                                                  <FileText className="w-5 h-5" />
+                                                  {extension(doc.nombre)}
+                                                </span>
                                               ) : (
                                                 <Play className="w-5 h-5 opacity-40" />
                                               )}
                                               {isActive ? (
                                                 <span className="absolute inset-0 bg-black/55 grid place-items-center gap-0.5 text-white text-[10px] font-semibold">
-                                                  <Play className="w-4 h-4 fill-current" />
-                                                  Tocando ahora
+                                                  {doc ? (
+                                                    <FileText className="w-4 h-4" />
+                                                  ) : (
+                                                    <Play className="w-4 h-4 fill-current" />
+                                                  )}
+                                                  {doc ? "Viendo ahora" : "Tocando ahora"}
                                                 </span>
                                               ) : l.duracion_min ? (
                                                 <span className="absolute bottom-1 right-1 px-1 rounded bg-black/70 text-white text-[10px]">
@@ -1067,6 +1195,23 @@ export function CursoDetalle({
                                 )}
                               </ZonaClases>
                             </SortableContext>
+                            {isStaff && !q && (
+                              <div className="px-2 pb-2">
+                                <button
+                                  disabled={subiendoDoc !== null}
+                                  onClick={() => elegirDocumento(m.id)}
+                                  title="PDF, Word, Excel, PowerPoint, texto o ZIP"
+                                  className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl border border-dashed text-xs hover:bg-muted disabled:opacity-50"
+                                >
+                                  {subiendoDoc === m.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <FileText className="w-3.5 h-3.5" />
+                                  )}
+                                  {subiendoDoc === m.id ? "Subiendo documento…" : "Subir documento"}
+                                </button>
+                              </div>
+                            )}
                           </>
                         )}
                       </>
@@ -1088,6 +1233,8 @@ export function CursoDetalle({
                             alt=""
                             className="w-full h-full object-cover"
                           />
+                        ) : documentoDe(arrastrada) ? (
+                          <FileText className="w-5 h-5 text-violet" />
                         ) : (
                           <Play className="w-5 h-5 opacity-40" />
                         )}
